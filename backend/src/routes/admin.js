@@ -240,6 +240,35 @@ router.post('/cycles/:id/commission', authenticate, requireRole(...ADMIN), async
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// GET /api/admin/roles/members — complete member directory for role assignment
+// Fetches in batches because Supabase applies a server-side row cap (commonly 1,000 rows).
+router.get('/roles/members', authenticate, requireRole('super_admin', 'ec_admin'), async (req, res) => {
+  try {
+    const batchSize = 1000
+    let from = 0
+    let members = []
+
+    while (true) {
+      const { data, error } = await supabase.from('users')
+        .select('id,name,email,student_id,mutcu_number,photo_url,role,secondary_role,enrollment_status,is_active')
+        .is('deleted_at', null)
+        .order('name', { ascending: true })
+        .range(from, from + batchSize - 1)
+
+      if (error) throw error
+      const batch = data || []
+      members = members.concat(batch)
+      if (batch.length < batchSize) break
+      from += batchSize
+    }
+
+    res.json({ members, total: members.length })
+  } catch (err) {
+    console.error('[ROLE MEMBER DIRECTORY ERROR]', err.message)
+    res.status(500).json({ error: 'Failed to load the member directory' })
+  }
+})
+
 // GET /api/admin/roles
 router.get('/roles', authenticate, requireRole('super_admin', 'ec_admin'), async (req, res) => {
   try {

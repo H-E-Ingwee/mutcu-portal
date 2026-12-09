@@ -109,22 +109,48 @@ export default function AdminRoles() {
   useEffect(() => {
     Promise.all([
       api.get('/admin/roles'),
-      api.get('/members?limit=500'),
+      api.get('/admin/roles/members'),
     ]).then(([rolesRes, membersRes]) => {
       setUsers(rolesRes.data.users || [])
       setAllMembers(membersRes.data.members || [])
+    }).catch(err => {
+      toast.error(err.response?.data?.error || 'Failed to load the member directory')
     }).finally(() => setLoading(false))
   }, [])
 
-  // Live member search
+  const normalizeSearchText = value => String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+
+  const selectMember = member => {
+    if (!member) return
+    setForm(f => ({ ...f, user_id: member.id }))
+    setMemberSearch(`${member.name} (${member.mutcu_number || member.email || member.student_id || 'member'})`)
+    setMemberResults([])
+  }
+
+  // Search the complete role-management directory. Every word may match any
+  // displayed identity field, so multi-part names remain easy to find.
   useEffect(() => {
-    if (memberSearch.length < 2) { setMemberResults([]); return }
+    const query = normalizeSearchText(memberSearch)
+    if (!query) { setMemberResults([]); return }
+
     const t = setTimeout(() => {
-      const q = memberSearch.toLowerCase()
-      setMemberResults(allMembers.filter(m =>
-        m.name?.toLowerCase().includes(q) || m.email?.toLowerCase().includes(q) || m.mutcu_number?.toLowerCase().includes(q)
-      ).slice(0, 8))
-    }, 200)
+      const terms = query.split(/\s+/).filter(Boolean)
+      const matches = allMembers.filter(member => {
+        const searchable = normalizeSearchText([
+          member.name,
+          member.email,
+          member.mutcu_number,
+          member.student_id,
+        ].filter(Boolean).join(' '))
+        return terms.every(term => searchable.includes(term))
+      })
+      setMemberResults(matches.slice(0, 50))
+    }, 150)
+
     return () => clearTimeout(t)
   }, [memberSearch, allMembers])
 
@@ -300,25 +326,36 @@ export default function AdminRoles() {
             {/* Member search */}
             <div className="relative">
               <label className="form-label">Member <span className="text-orange">*</span></label>
-              <input className="form-input" placeholder="Search by name, email or MUTCU number..."
+              <input className="form-input" placeholder="Search any part of a name, email, student ID or MUTCU number..."
                 value={memberSearch}
-                onChange={e => { setMemberSearch(e.target.value); if (!e.target.value) setForm(f => ({ ...f, user_id: '' })) }} />
-              {memberResults.length > 0 && (
-                <div className="absolute z-10 w-full bg-white border border-gray-200 rounded-xl shadow-lg mt-1 max-h-48 overflow-y-auto">
+                onChange={e => { setMemberSearch(e.target.value); setForm(f => ({ ...f, user_id: '' })) }} />
+              {memberResults.length > 0 && !form.user_id && (
+                <div className="absolute z-20 w-full bg-white border border-gray-200 rounded-xl shadow-lg mt-1 max-h-64 overflow-y-auto">
                   {memberResults.map(m => (
-                    <button key={m.id} type="button"
-                      onClick={() => { setForm(f => ({ ...f, user_id: m.id })); setMemberSearch(`${m.name} (${m.mutcu_number || m.email})`); setMemberResults([]) }}
+                    <button key={m.id} type="button" onClick={() => selectMember(m)}
                       className="w-full flex items-center gap-3 px-3 py-2 hover:bg-gray-50 text-left">
                       <img src={m.photo_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(m.name)}&background=04003D&color=FF9700&size=40&bold=true`}
                         alt="" className="w-7 h-7 rounded-full object-cover flex-shrink-0" />
-                      <div>
-                        <div className="text-sm font-semibold text-navy">{m.name}</div>
-                        <div className="text-xs text-gray-400">{m.mutcu_number} · {m.email}</div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-navy truncate">{m.name}</div>
+                        <div className="text-xs text-gray-400 truncate">{m.mutcu_number || m.student_id || 'No member number'} · {m.email}</div>
                       </div>
                     </button>
                   ))}
                 </div>
               )}
+              {memberSearch.trim() && !form.user_id && memberResults.length === 0 && (
+                <div className="mt-1 text-xs text-gray-500">No direct match. Select the member from the complete list below.</div>
+              )}
+              <select className="form-select mt-2 text-sm" value={form.user_id}
+                onChange={e => selectMember(allMembers.find(member => member.id === e.target.value))}>
+                <option value="">Browse all {allMembers.length} members...</option>
+                {allMembers.map(member => (
+                  <option key={member.id} value={member.id}>
+                    {member.name} — {member.mutcu_number || member.student_id || member.email}
+                  </option>
+                ))}
+              </select>
               {form.user_id && (
                 <div className="mt-1 text-xs text-teal flex items-center gap-1">
                   <Check size={11} /> Member selected
